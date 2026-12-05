@@ -40,5 +40,5 @@ A lightweight Java 17 Windows background utility that converts highlighted text 
   javac -d out src\main\java\com\piglatinconverter\PigLatinTranslator.java src\test\java\com\piglatinconverter\PigLatinTranslatorTest.java
   java -cp out com.piglatinconverter.PigLatinTranslatorTest
   ```
-- **Test in-place conversion:** Highlight `"Hello World"` in Notepad, press `Ctrl + Alt + P`, and verify it is replaced with `"hElLo WoRlD"`.
+- **Test in-place conversion:** Highlight `"Hello World"` in Notepad, press `Ctrl + Shift + L`, and verify it is replaced with `"hElLo WoRlD"`.
 - **Upgrading & Uninstalling:** Future builds with a bumped `APP_VERSION` upgrade cleanly in place via `--win-upgrade-uuid`, and `PigLatinConverter-1.0.0.msi` can be double-clicked at any time to repair or uninstall.
