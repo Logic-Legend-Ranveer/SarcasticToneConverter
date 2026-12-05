@@ -5,6 +5,7 @@ import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import java.awt.AWTException;
+import java.awt.CheckboxMenuItem;
 import java.awt.Color;
 import java.awt.Font;
 import java.awt.Graphics2D;
@@ -17,10 +18,15 @@ import java.awt.TrayIcon;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URISyntaxException;
+import java.nio.file.Paths;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -29,6 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class PigLatinConverterApp {
 
     private static final String APP_NAME = "PigLatinConverter";
+    private static final String RUN_REG_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     public static volatile boolean DEBUG = false;
 
     private final ClipboardTextConverter converter;
@@ -38,6 +45,7 @@ public final class PigLatinConverterApp {
     private TrayIcon trayIcon;
     private MenuItem statusItem;
     private MenuItem pauseResumeItem;
+    private CheckboxMenuItem startupItem;
 
     private PigLatinConverterApp() throws AWTException {
         ShortcutConfig initialConfig = ShortcutConfig.load();
@@ -103,6 +111,10 @@ public final class PigLatinConverterApp {
         pauseResumeItem = new MenuItem("Pause");
         pauseResumeItem.addActionListener(e -> togglePause());
 
+        startupItem = new CheckboxMenuItem("Start with Windows", isWindows() && isStartupEnabled());
+        startupItem.setEnabled(isWindows());
+        startupItem.addItemListener(e -> toggleStartup());
+
         MenuItem exitItem = new MenuItem("Exit");
         exitItem.addActionListener(e -> exitApplication());
 
@@ -110,6 +122,7 @@ public final class PigLatinConverterApp {
         menu.addSeparator();
         menu.add(changeShortcutItem);
         menu.add(pauseResumeItem);
+        menu.add(startupItem);
         menu.addSeparator();
         menu.add(exitItem);
 
@@ -151,6 +164,85 @@ public final class PigLatinConverterApp {
         boolean nextPaused = !hotkeyManager.isUserPaused();
         hotkeyManager.setUserPaused(nextPaused);
         refreshTrayLabels();
+    }
+
+    private void toggleStartup() {
+        boolean enable = startupItem.getState();
+        try {
+            setStartupEnabled(enable);
+        } catch (Exception ex) {
+            startupItem.setState(!enable);
+            JOptionPane.showMessageDialog(
+                    null,
+                    "Could not update Windows Startup setting:\n" + ex.getMessage(),
+                    APP_NAME,
+                    JOptionPane.ERROR_MESSAGE
+            );
+        }
+    }
+
+    private static boolean isWindows() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+    }
+
+    private static boolean isStartupEnabled() {
+        try {
+            Process process = new ProcessBuilder("reg", "query", RUN_REG_KEY, "/v", APP_NAME)
+                    .redirectErrorStream(true)
+                    .start();
+            return process.waitFor(5, TimeUnit.SECONDS) && process.exitValue() == 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static void setStartupEnabled(boolean enable) throws IOException, InterruptedException {
+        ProcessBuilder pb;
+        if (enable) {
+            String launchCommand = resolveLaunchCommand();
+            pb = new ProcessBuilder(
+                    "reg", "add", RUN_REG_KEY,
+                    "/v", APP_NAME,
+                    "/t", "REG_SZ",
+                    "/d", launchCommand,
+                    "/f"
+            );
+        } else {
+            pb = new ProcessBuilder(
+                    "reg", "delete", RUN_REG_KEY,
+                    "/v", APP_NAME,
+                    "/f"
+            );
+        }
+        Process process = pb.redirectErrorStream(true).start();
+        boolean finished = process.waitFor(5, TimeUnit.SECONDS);
+        if (!finished || process.exitValue() != 0) {
+            throw new IOException("Registry update exited with code " + (finished ? process.exitValue() : "timeout"));
+        }
+    }
+
+    private static String resolveLaunchCommand() {
+        String exePath = ProcessHandle.current().info().command().orElse("");
+        if (!exePath.isEmpty()) {
+            String lower = exePath.toLowerCase(Locale.ROOT);
+            if (!lower.endsWith("java.exe") && !lower.endsWith("javaw.exe")) {
+                return "\"" + exePath + "\"";
+            }
+            // Running directly from JAR: prefer javaw.exe so no console opens at login
+            String javawPath = lower.endsWith("java.exe")
+                    ? exePath.substring(0, exePath.length() - 8) + "javaw.exe"
+                    : exePath;
+            try {
+                File jarFile = Paths.get(PigLatinConverterApp.class.getProtectionDomain()
+                        .getCodeSource().getLocation().toURI()).toFile();
+                if (jarFile.isFile() && jarFile.getName().endsWith(".jar")) {
+                    return "\"" + javawPath + "\" -jar \"" + jarFile.getAbsolutePath() + "\"";
+                }
+            } catch (URISyntaxException ignored) {
+            }
+            return "\"" + javawPath + "\"";
+        }
+        return "\"" + APP_NAME + ".exe\"";
     }
 
     private void refreshTrayLabels() {
